@@ -128,6 +128,23 @@
       font-weight: 700;
     }
 
+    /* Second line on search results: which form matched */
+    .verb-item.has-match {
+      flex-wrap: wrap;
+    }
+
+    .form-match {
+      flex-basis: 100%;
+      font-size: 0.72rem;
+      line-height: 1.4;
+      text-wrap: balance;
+      color: var(--muted);
+    }
+
+    .form-match b {
+      color: var(--accent);
+    }
+
     .no-results {
       font-size: 0.8rem;
       font-style: italic;
@@ -502,6 +519,17 @@
         display: none;
       }
 
+      .verb-item.has-match {
+        flex-flow: column nowrap;
+        align-items: flex-start;
+        gap: 0;
+      }
+
+      .form-match {
+        flex-basis: auto;
+        white-space: nowrap;
+      }
+
       /* Right panel: full width, natural page scroll */
       .verbs-right {
         overflow-y: visible;
@@ -566,7 +594,7 @@
 
     <nav id="sidebar">
       <div class="sidebar-search">
-        <input type="search" id="search-input" placeholder="Search verbs…" autocomplete="off" spellcheck="false" />
+        <input type="search" id="search-input" placeholder="Verb, form, or meaning…" autocomplete="off" spellcheck="false" />
       </div>
       <div id="verb-list"></div>
     </nav>
@@ -581,8 +609,10 @@
   </div>
 
   <script src="paradigm.js"></script>
+  <script src="search.js"></script>
   <script>
     let verbs = [];
+    let formIndex = [];   // every conjugated form, for the search box
     let familyMap = {};   // id → related ids (derived prefix families, base first)
 
     // Derived prefix family plus any hand-curated `related` extras, deduped.
@@ -778,56 +808,38 @@
       </div>`;
     }
 
-    function foldDiacritics(str) {
-      return (str || '')
-        .toLowerCase()
-        .normalize('NFD')                 // ā→a+◌̄, ġ→g+◌̇, ǣ→æ+◌̄, ȳ→y+◌̄, etc.
-        .replace(/[\u0300-\u036f]/g, '')  // strip combining marks (macrons, dots)
-        .replace(/æ/g, 'ae')              // ash → ae (also catches decomposed ǣ)
-        .replace(/þ/g, 'th')              // thorn → th
-        .replace(/ð/g, 'th');             // eth  → th
+    function sidebarItem({ verb: v, matches = [] }) {
+      const label = v.type === 'strong'
+        ? 'Strong ' + (Paradigm.inferClass(v.principalParts, v) || '')
+        : typeLabel(v);
+      return `<a class="verb-item${matches.length ? ' has-match' : ''}${activeId === v.id ? ' active' : ''}" href="#${v.id}" data-id="${v.id}">
+            <span class="verb-oe">${v.lemma}</span>
+            <span class="tag ${tagClass(v.type)}">${label}</span>
+            ${matches.map(m => `<span class="form-match"><b>${m.form}</b> ${m.label}</span>`).join('')}
+          </a>`;
     }
 
     function renderSidebar(filter) {
-      const q = foldDiacritics(filter.trim());
-      const matched = q
-        ? verbs.filter(v =>
-          foldDiacritics(v.lemma).includes(q) ||
-          foldDiacritics(v.gloss).includes(q)
-        )
-        : verbs;
+      const { exact, verbs: matched, partial } = VerbSearch.search(formIndex, filter);
+      const ofType = types => matched.filter(v => types.includes(v.type)).map(verb => ({ verb }));
 
       const groups = [
-        { label: 'Strong Verbs', types: ['strong'] },
-        { label: 'Weak Verbs', types: ['weak1', 'weak2'] },
-        { label: 'Other', types: ['preterite-present', 'irregular'] }
+        { label: 'Matching form', items: exact },
+        { label: 'Strong Verbs', items: ofType(['strong']) },
+        { label: 'Weak Verbs', items: ofType(['weak1', 'weak2']) },
+        { label: 'Other', items: ofType(['preterite-present', 'irregular']) },
+        { label: 'Partial matches', items: partial }
       ];
 
-      let html = '';
-      for (const g of groups) {
-        const items = matched.filter(v => g.types.includes(v.type)).sort((a, b) => a.lemma.localeCompare(b.lemma));
-        if (!items.length) continue;
-        html += `<div class="sidebar-group"><span class="group-label">${g.label}</span>`;
-        for (const v of items) {
-          html += `<a class="verb-item${activeId === v.id ? ' active' : ''}" href="#${v.id}" data-id="${v.id}">
-            <span class="verb-oe">${v.lemma}</span>
-            <span class="tag ${tagClass(v.type)}">${v.type === 'strong'
-              ? ('Strong ' + (Paradigm.inferClass(v.principalParts, v) || ''))
-              : v.type === 'weak1' ? 'Weak I'
-                : v.type === 'weak2' ? 'Weak II'
-                  : v.type === 'preterite-present' ? 'Pret.-Pres.'
-                    : 'Irregular'
-            }</span>
-          </a>`;
-        }
-        html += `</div>`;
-      }
+      const html = groups.filter(g => g.items.length).map(g =>
+        `<div class="sidebar-group"><span class="group-label">${g.label}</span>${g.items
+          .sort((a, b) => a.verb.lemma.localeCompare(b.verb.lemma))
+          .map(sidebarItem)
+          .join('')}</div>`
+      ).join('');
 
-      if (!html) {
-        html = `<span class="no-results">No verbs match.</span>`;
-      }
-
-      document.getElementById('verb-list').innerHTML = html;
+      document.getElementById('verb-list').innerHTML =
+        html || `<span class="no-results">No verbs match.</span>`;
     }
 
     function selectVerb(verb) {
@@ -861,6 +873,7 @@
         if (!res.ok) throw new Error(res.statusText);
         verbs = await res.json();
         familyMap = Paradigm.buildFamilies(verbs);
+        formIndex = VerbSearch.buildFormIndex(verbs, Paradigm.conjugate);
         renderSidebar('');
         showVerbFromHash();
         window.addEventListener('hashchange', showVerbFromHash);
