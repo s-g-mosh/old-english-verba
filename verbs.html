@@ -92,8 +92,15 @@
       gap: 6px;
       padding: 6px 12px 6px 14px;
       cursor: pointer;
+      color: inherit;
+      text-decoration: none;
       border-left: 3px solid transparent;
       transition: background 0.1s;
+    }
+
+    .verb-item:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: -2px;
     }
 
     .verb-item:hover {
@@ -759,7 +766,7 @@
           <span class="sources-label">Related</span>
           ${relatedIdsFor(verb).map(id => {
         const rel = verbs.find(v => v.id === id);
-        return `<span class="tag-source tag-related" data-id="${id}" style="cursor:pointer">${rel ? rel.lemma : id}</span>`;
+        return `<a class="tag-source tag-related" href="#${id}">${rel ? rel.lemma : id}</a>`;
       }).join('')}
         </div>` : ''}
         ${verb.sources && verb.sources.length ? `<div class="verb-sources">
@@ -802,7 +809,7 @@
         if (!items.length) continue;
         html += `<div class="sidebar-group"><span class="group-label">${g.label}</span>`;
         for (const v of items) {
-          html += `<div class="verb-item${activeId === v.id ? ' active' : ''}" data-id="${v.id}">
+          html += `<a class="verb-item${activeId === v.id ? ' active' : ''}" href="#${v.id}" data-id="${v.id}">
             <span class="verb-oe">${v.lemma}</span>
             <span class="tag ${tagClass(v.type)}">${v.type === 'strong'
               ? ('Strong ' + (Paradigm.inferClass(v.principalParts, v) || ''))
@@ -811,7 +818,7 @@
                   : v.type === 'preterite-present' ? 'Pret.-Pres.'
                     : 'Irregular'
             }</span>
-          </div>`;
+          </a>`;
         }
         html += `</div>`;
       }
@@ -823,27 +830,26 @@
       document.getElementById('verb-list').innerHTML = html;
     }
 
-    function selectVerb(id) {
-      const verb = verbs.find(v => v.id === id);
-      if (!verb) return;
-      activeId = id;
-      renderSidebar(document.getElementById('search-input').value);
+    function selectVerb(verb) {
+      activeId = verb.id;
+      document.querySelectorAll('.verb-item').forEach(el =>
+        el.classList.toggle('active', el.dataset.id === activeId));
       document.getElementById('main-content').innerHTML = renderVerb(verb);
-      document.getElementById('main-content').scrollTop = 0;
+      document.querySelector('.verbs-right').scrollTop = 0;
       // On mobile the sidebar is a horizontal strip — scroll active item into view
       const activeEl = document.querySelector('.verb-item.active');
       if (activeEl) activeEl.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     }
 
-    document.getElementById('main-content').addEventListener('click', e => {
-      const rel = e.target.closest('.tag-related');
-      if (rel) selectVerb(rel.dataset.id);
-    });
+    const DEFAULT_TITLE = document.title;
 
-    document.getElementById('sidebar').addEventListener('click', e => {
-      const item = e.target.closest('.verb-item');
-      if (item) selectVerb(item.dataset.id);
-    });
+    // The address is the source of truth for which verb is shown: list items
+    // and Related tags are plain #id links, so back/forward and sharing work.
+    function showVerbFromHash() {
+      const linked = verbs.find(v => v.id === window.location.hash.slice(1));
+      document.title = linked ? `${linked.lemma} — Old English Verbs` : DEFAULT_TITLE;
+      selectVerb(linked || verbs[0]);
+    }
 
     document.getElementById('search-input').addEventListener('input', e => {
       renderSidebar(e.target.value);
@@ -856,9 +862,8 @@
         verbs = await res.json();
         familyMap = Paradigm.buildFamilies(verbs);
         renderSidebar('');
-        const hash = window.location.hash.slice(1);
-        const initial = (hash && verbs.find(v => v.id === hash)) || verbs[0];
-        if (initial) selectVerb(initial.id);
+        showVerbFromHash();
+        window.addEventListener('hashchange', showVerbFromHash);
       } catch (err) {
         document.getElementById('main-content').innerHTML =
           `<div class="placeholder">Could not load verbs.json.<br>
